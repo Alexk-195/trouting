@@ -9,7 +9,7 @@ converted to KiCad 9, each kept only if its original routing is fully connected 
 errors. Every router gets the same unrouted board and is scored by the same pipeline, with KiCad's
 own DRC against the board's own design rules.
 
-Trouting 0.4.2 routed all 119 boards of the three D3 eval sets, once, without moving any part
+Trouting 0.5.1 (December 2026) routed all 119 boards of the three D3 eval sets, once, without moving any part
 (`--no-suggest`), and PCBWorld v1.2.2 scored them with the paper's settings
 (`--reward-config drc_dense_promoted --check-angle 45 --selection-method final_potential`).
 
@@ -29,14 +29,14 @@ four seeds; the paper reports no D3-C numbers).
 **KiCadRoutingTools today.** The paper used a KiCadRoutingTools from April 2026 (commit
 561f158). Its current version, 0.24.1 (commit ac2d484, November 2026), is much better, so it was
 run again here through PCBWorld's own KRT runner (`eval/rollout/rule_based.py --baseline krt`, the
-paper's arguments, with `KRT_ROOT` pointing at the new checkout), next to Trouting with the
-changes since 0.4.4, all scored the same way:
+paper's arguments, with `KRT_ROOT` pointing at the new checkout), next to Trouting 0.5.1, all scored
+the same way:
 
 | Set | Trouting CP | KRT 0.24.1 CP | Trouting Rout. | KRT 0.24.1 Rout. | Trouting vias | KRT 0.24.1 vias | KRT 0.24.1 DRC errors per board |
 |---|---|---|---|---|---|---|---|
 | D3-A | **1.00** | 0.92 | 1.00 | 1.00 | 2.2 | 4.1 | 1.2 |
-| D3-B | **1.00** | 0.50 | 1.00 | 1.00 | 12.6 | 17.9 | 5.4 |
-| D3-C | **1.00** | 0.50 | 1.00 | 1.00 | 55.9 | 84.8 | 21.0 |
+| D3-B | **1.00** | 0.50 | 1.00 | 1.00 | 11.9 | 17.9 | 5.4 |
+| D3-C | **1.00** | 0.50 | 1.00 | 1.00 | 57.2 | 84.8 | 21.0 |
 
 How KRT is run matters a lot: PCBWorld's runner hands its `route.py` each board's clearance, track
 and via sizes and tuned search limits. KRT's one-step `autoroute.py` on the same boards, with the
@@ -58,15 +58,15 @@ here, it comes out 2–3 % off the paper's scale (the human routing: 23.62 again
 
 | Set | Trouting Pot. | Human routing Pot. | Trouting track length | Human track length | Trouting vias | Human vias |
 |---|---|---|---|---|---|---|
-| D3-A | 23.73 | 23.62 | 114 mm | 170 mm | 2.2 | 1.2 |
-| D3-B | 66.05 | 65.77 | 400 mm | 570 mm | 12.6 | 6.7 |
+| D3-A | 23.73 | 23.62 | 143 mm | 170 mm | 2.2 | 1.2 |
+| D3-B | 66.05 | 65.77 | 483 mm | 570 mm | 11.9 | 6.7 |
 
-Trouting uses about a third less track than the people who routed these boards, and about twice
+Trouting uses about a sixth less track than the people who routed these boards, and about twice
 as many vias.
 
-**Time.** Trouting took 3.0 s per D3-A board (median 2.5 s), 5.9 s per D3-B board and 27 s per
+**Time.** Trouting took 3.0 s per D3-A board (median 2.8 s), 5.4 s per D3-B board and 23 s per
 D3-C board, counting KiCad's start, reading, routing, writing and Trouting's own DRC; the routing
-alone took 0.2 s, 2.8 s and 16 s (medians), on a 24-thread Linux PC. The paper's times come from
+alone took 0.3 s, 2.6 s and 14 s (medians), on a 24-thread Linux PC using 12 of its threads. The paper's times come from
 other machines, so they are not compared here.
 
 **What these boards are.** D3-A boards are small: 2 to 13 nets and 6 to 31 pads, on 2 to 4
@@ -82,9 +82,10 @@ The D3 sets have only one board with more than two layers, so a second run took 
 4 or more copper layers from the whole collection the D3 sets are drawn from (PCBench, converted
 by PCBWorld, pours removed as in D3): 40 boards. KiCadRoutingTools reads a board through a
 Specctra file that PCBWorld's conversion couldn't make for 3 of them, so the comparison is on the
-other 37: 36 with 4 layers and one with 8 (1585 pads). Each router got one try with a 3-hour cap;
-KiCadRoutingTools ran through PCBWorld's own runner as above, and all were scored with PCBWorld's
-pipeline and the paper's settings.
+other 37: 36 with 4 layers and one with 8 (1585 pads). Each router got one try with a 3-hour cap
+(Trouting 0.5.1, December 2026, on a 12-thread Linux PC); KiCadRoutingTools ran through
+PCBWorld's own runner as above, and all were scored with PCBWorld's pipeline and the paper's
+settings.
 
 | | Clean pass | Fully connected |
 |---|---|---|
@@ -92,13 +93,14 @@ pipeline and the paper's settings.
 | KiCadRoutingTools 0.24.1 | 8 of 37 | 27 |
 | The boards' original human routing | 36 of 37 | 36 |
 
-Half the boards took each router under a minute. The 8-layer board came out fully connected and
-clean in 70 minutes; KiCadRoutingTools took 95 minutes on it and left 57 connections unrouted.
-Trouting's misses: two versions of one very dense design (18 and 20 pads left; KiCadRoutingTools
-left about 170 on each) and one pad on a third board, all pins that have to get out from under a
-fine-pitch chip. Of the 3 boards without a comparison, Trouting connected one fully, left 5 pads
-on another, and on the third (1151 pads, two fine-pitch chips) still had 11 connections unrouted
-when the 3 hours were up (0.4.6: about 30; 0.4.7 gives fine-pitch pins the board's smaller via).
+Half the boards took Trouting under two minutes. The 8-layer board came out fully connected and
+clean after 2 hours 18 minutes (every one of its setups connected it fully, the first after 42
+minutes); KiCadRoutingTools took 95 minutes on it and left 57 connections unrouted. Trouting's
+misses: two versions of one very dense design (15 and 21 pads left; KiCadRoutingTools left about
+170 on each) and one pad on a third board, all pins that have to get out from under a fine-pitch
+chip. Of the 3 boards without a comparison, Trouting connected one fully, left 7 pads on another,
+and on the third (1151 pads, two fine-pitch chips) still had 11 connections unrouted when the 3
+hours were up.
 
 ## 31 public, hand-routed boards
 

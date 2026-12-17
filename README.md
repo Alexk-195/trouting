@@ -211,10 +211,11 @@ share of boards fully connected *and* with zero DRC errors.
 | D3-B | 10 | **1.00** | 0.50 | 0.78 | 0.45 |
 | D3-C | 10 | **1.00** | 0.50 | – | – |
 
-KiCadRoutingTools is its current version (November 2026), run here with PCBWorld's own setup for
-it; Freerouting's and the RL agent's numbers are the paper's. Both Trouting and KiCadRoutingTools
-connect every board; the difference is DRC errors, and Trouting uses fewer vias (12.6 against 17.9
-per D3-B board, 56 against 85 per D3-C board). The D3 boards are small to medium (D3-A: 6 to 31
+Trouting is 0.5.1 (December 2026) and KiCadRoutingTools its current version (November 2026), both
+run here, KiCadRoutingTools with PCBWorld's own setup for it; Freerouting's and the RL agent's
+numbers are the paper's. Both Trouting and KiCadRoutingTools connect every board; the difference
+is DRC errors, and Trouting uses fewer vias (11.9 against 17.9 per D3-B board, 57 against 85 per
+D3-C board). The D3 boards are small to medium (D3-A: 6 to 31
 pads); how it was run, the cross-checks and the caveats are in [docs/benchmarks.md](docs/benchmarks.md).
 
 **37 boards with 4 or more layers** from the collection PCBWorld's boards come from (36 with 4
