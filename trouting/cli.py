@@ -292,6 +292,16 @@ def set_plane_layers(board_json, text, log):
     log("  plane layers: %s" % (", ".join(names) or "none"))
 
 
+def set_rule(board_json, key, value, log):
+    """Set one number of a dumped board's `rules` (read by the Router), in place."""
+    with open(board_json, encoding="utf-8") as fh:
+        d = json.load(fh)
+    d.setdefault("rules", {})[key] = value
+    with open(board_json, "w", encoding="utf-8") as fh:
+        json.dump(d, fh)
+    log("  rule %s = %g" % (key, value))
+
+
 def plane_options(cost, layers, board_layers):
     """The plugins' two plane fields, as typed: (plane cost, plane layers) for trouting.job,
     None for a field left empty (the setups' own costs, the layers found from the pours).
@@ -415,6 +425,14 @@ def main(argv=None):
                     help="the plane layers, by name, for --plane-cost and the setups' plane costs "
                          "(default: for each net poured over a quarter of the board, the lowest "
                          "layer where its pour is near its biggest). Empty: no plane layers")
+    ap.add_argument("--no-small-pad-vias", type=float, nargs="?", const=1.5, metavar="MM",
+                    help="keep via holes out of SMD pads whose shorter side is under MM mm (default %(const)s when given without "
+                         "a value): an open hole in a small pad draws the solder away. The via's ring may still touch its pad. "
+                         "Bigger pads keep their vias. A small pad that no track can leave is listed in the log and the net may "
+                         "stay unrouted (default: off, vias go where they fit)")
+    ap.add_argument("--small-pad-via-extra", type=float, default=0.05, metavar="MM",
+                    help="with --no-small-pad-vias: the hole's edge stays this far outside the pad's copper, in mm "
+                         "(give the solder mask expansion plus a little; default %(default)s)")
     ap.add_argument("--no-suggest", action="store_true",
                     help="if the board doesn't route fully, don't look for parts to move or rotate")
     ap.add_argument("--png", metavar="FILE",
@@ -447,6 +465,9 @@ def main(argv=None):
                 set_plane_layers(j, a.plane_layers, log)
             except ValueError as e:
                 sys.exit("trouting: --plane-layers: %s" % e)
+        if a.no_small_pad_vias:
+            set_rule(j, "no_via_pad_mm", a.no_small_pad_vias, log)
+            set_rule(j, "no_via_pad_extra", a.small_pad_via_extra, log)
         before, before_unc = drc(cli, w_src, work, "before")
 
         best = route_portfolio(j, a.tries, a.jobs, log, work if a.png else None,
@@ -461,6 +482,10 @@ def main(argv=None):
             log("  pads no track can leave with the usual margin: exact distances at %s%s%s" % (
                 ", ".join(tp["exact"]) or "-", "; off the grid: " + ", ".join(tp["off_grid"]) if tp["off_grid"] else "",
                 "; no way out even so: " + ", ".join(tp["stuck"]) if tp["stuck"] else ""))
+        sp = best["out"].get("small_pad_via")
+        if sp:
+            log("  small pads (--no-small-pad-vias): %d keep their via because no track can leave them; %d have no way out "
+                "but the forbidden via: %s" % (len(sp["kept"]), len(sp["no_exit"]), ", ".join(sp["no_exit"]) or "-"))
         for l in run_kicad(py, ["apply", w_src, routes, w_out] + rip, cli=cli):
             log("  " + l)
         for ext in (".kicad_pro", ".kicad_dru"):        # the DRC after: by the board's own rules too

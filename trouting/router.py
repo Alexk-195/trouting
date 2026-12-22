@@ -76,6 +76,15 @@ def point_to_step(x, y, x0, y0, x1, y1):
     return np.hypot(x - (x0 + t * dx), y - (y0 + t * dy))
 
 
+def short_side(g):
+    """The shorter side of a pad's copper (the minimum rotated rectangle of the shape), mm; inf for a shape with no area."""
+    r = g.minimum_rotated_rectangle
+    if r.geom_type != "Polygon":
+        return math.inf
+    xy = list(r.exterior.coords)
+    return min(math.dist(xy[0], xy[1]), math.dist(xy[1], xy[2]))
+
+
 class Options:
     res = 0.05
     via_cost = 15.0          # cells (x res mm) a via is worth in track length
@@ -212,6 +221,8 @@ class Router:
             self.own[n] = np.union1d(self.own[n], cells[0])
         self.novia = {n: np.unique(np.concatenate([t["novia"] for t in b.terminals[n]])) for n in self.nets}
         self.via_pads = self.exposed_pads()
+        self.pad_via_kept, self.pad_via_blocked = {}, {}
+        self.keep_vias_out_of_small_pads()
         # where a narrowed track lies inside its own copper
         self.own2 = {}
         for n in self.nets:
@@ -457,6 +468,37 @@ class Router:
                     self.novia[n] = np.setdiff1d(self.novia[n], inner).astype(self.novia[n].dtype)
                     out.setdefault(n, []).append(it["name"])
         return out
+
+    def keep_vias_out_of_small_pads(self):
+        """With --no-small-pad-vias: no via hole in an SMD pad whose shorter side is under rules["no_via_pad_mm"]. An open
+        hole in a small pad draws the solder away from the joint. The no-via cells of such a pad (its own net's vias already
+        keep out of the pad itself) grow by the hole's radius, rules["no_via_pad_extra"] and the grid margin, so the hole
+        stays outside the pad. The via's ring may still touch the pad, as a via beside it does. Bigger pads are unchanged.
+        Two lists, {net: [pad names]}, go into the result: self.pad_via_kept, the pads exposed_pads() lets keep a via, and
+        self.pad_via_blocked, small pads that no track can leave, which now have no way out at all."""
+        b = self.b
+        lim = b.d["rules"].get("no_via_pad_mm") or 0.0
+        if lim <= 0:
+            return
+        extra_mm = b.d["rules"].get("no_via_pad_extra") or 0.0
+        for n in self.nets:
+            keep = set(self.via_pads.get(n, []))
+            hole = b.net_rule[n]["via_drill"] / 2 + extra_mm + MARGIN
+            cells = []
+            for t in b.terminals[n]:
+                for it in t["items"]:
+                    if it["kind"] != "pad" or it["pth"]:
+                        continue
+                    if it["name"] in keep:
+                        self.pad_via_kept.setdefault(n, []).append(it["name"])
+                        continue
+                    for l, g in it["geoms"].items():
+                        if short_side(g) < lim - 1e-9:
+                            cells.append(b.cells_in(g.buffer(hole), l))
+                            if not self.pad_escapes(n, it, b.net_rule[n]["width"]):
+                                self.pad_via_blocked.setdefault(n, []).append(it["name"])
+            if cells:
+                self.novia[n] = np.unique(np.concatenate([self.novia[n]] + cells)).astype(self.novia[n].dtype)
 
     def reserve_spokes(self):
         """Per thermal pad, the spokes that can land (the pour is there to land on)
@@ -1664,4 +1706,7 @@ class Router:
         if self.tight or self.tight_stuck:
             out["tight_pins"] = {"exact": sorted("%s:%s" % (self.b.net_names[n], p) for n, (_, ps) in self.tight.items() for p in ps),
                                  "off_grid": sorted(self.tight_off), "stuck": sorted(self.tight_stuck)}
+        if self.pad_via_kept or self.pad_via_blocked:
+            names = lambda d: sorted(f"{self.b.net_names[n]}:{p}" for n, ps in d.items() for p in ps)
+            out["small_pad_via"] = {"kept": names(self.pad_via_kept), "no_exit": names(self.pad_via_blocked)}
         return out

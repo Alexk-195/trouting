@@ -133,6 +133,7 @@ Then:
 ./trouting.py board.kicad_pcb --png routed.png     # also draw the result: front red, back blue, vias white
 ./trouting.py board.kicad_pcb --plane-cost 1000    # keep signal tracks off the plane layers where it can
 ./trouting.py board.kicad_pcb --plane-cost 1000 --plane-layers In1.Cu,In2.Cu   # ... naming the plane layers
+./trouting.py board.kicad_pcb --no-small-pad-vias            # no via hole in SMD pads under 1.5 mm (--no-small-pad-vias 1.0: under 1 mm)
 ```
 
 On Windows, run it as `python trouting.py …`. On macOS, `python3 trouting.py …`
