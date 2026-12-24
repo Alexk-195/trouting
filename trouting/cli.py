@@ -302,6 +302,27 @@ def set_rule(board_json, key, value, log):
     log("  rule %s = %g" % (key, value))
 
 
+def via_gaps(text):
+    """--via-pad-gap's value "OWN,SMD,PTH" as three distances in mm."""
+    try:
+        v = [float(x) for x in text.split(",")]
+    except ValueError:
+        v = []
+    if len(v) != 3 or not all(0 <= x < 100 for x in v):
+        raise argparse.ArgumentTypeError("three distances in mm as OWN,SMD,PTH, such as 0.1,0.4,1.0")
+    return v
+
+
+def set_via_gaps(board_json, gaps, log):
+    """Set --via-pad-gap's distances in a dumped board's `rules` (read by the Router), in place."""
+    with open(board_json, encoding="utf-8") as fh:
+        d = json.load(fh)
+    d.setdefault("rules", {})["via_pad_gap"] = gaps
+    with open(board_json, "w", encoding="utf-8") as fh:
+        json.dump(d, fh)
+    log("  via distances to pads: own %g, other SMD %g, other through-hole %g mm" % tuple(gaps))
+
+
 def plane_options(cost, layers, board_layers):
     """The plugins' two plane fields, as typed: (plane cost, plane layers) for trouting.job,
     None for a field left empty (the setups' own costs, the layers found from the pours).
@@ -433,6 +454,11 @@ def main(argv=None):
     ap.add_argument("--small-pad-via-extra", type=float, default=0.05, metavar="MM",
                     help="with --no-small-pad-vias: the hole's edge stays this far outside the pad's copper, in mm "
                          "(give the solder mask expansion plus a little; default %(default)s)")
+    ap.add_argument("--via-pad-gap", type=via_gaps, metavar="OWN,SMD,PTH",
+                    help="keep vias off the pads, distances in mm from the via's copper to the pad's: OWN to a pad of the via's "
+                         "net, SMD to another net's surface-mount pad, PTH to another net's through-hole pad; also no via between "
+                         "the two pads of a small two-pad part. Thermal pads take vias as before; a pad that no track can leave "
+                         "keeps its via; both are listed in the log (default: off)")
     ap.add_argument("--no-suggest", action="store_true",
                     help="if the board doesn't route fully, don't look for parts to move or rotate")
     ap.add_argument("--png", metavar="FILE",
@@ -468,6 +494,8 @@ def main(argv=None):
         if a.no_small_pad_vias:
             set_rule(j, "no_via_pad_mm", a.no_small_pad_vias, log)
             set_rule(j, "no_via_pad_extra", a.small_pad_via_extra, log)
+        if a.via_pad_gap:
+            set_via_gaps(j, a.via_pad_gap, log)
         before, before_unc = drc(cli, w_src, work, "before")
 
         best = route_portfolio(j, a.tries, a.jobs, log, work if a.png else None,
@@ -486,6 +514,11 @@ def main(argv=None):
         if sp:
             log("  small pads (--no-small-pad-vias): %d keep their via because no track can leave them; %d have no way out "
                 "but the forbidden via: %s" % (len(sp["kept"]), len(sp["no_exit"]), ", ".join(sp["no_exit"]) or "-"))
+        vg = best["out"].get("via_pad_gap")
+        if vg:
+            log("  via distances (--via-pad-gap): %d thermal pads take vias: %s" % (len(vg["thermal"]), ", ".join(vg["thermal"]) or "-"))
+            log("  via distances (--via-pad-gap): %d pads no track can leave keep their via: %s"
+                % (len(vg["kept"]), ", ".join(vg["kept"]) or "-"))
         for l in run_kicad(py, ["apply", w_src, routes, w_out] + rip, cli=cli):
             log("  " + l)
         for ext in (".kicad_pro", ".kicad_dru"):        # the DRC after: by the board's own rules too

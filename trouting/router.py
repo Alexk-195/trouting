@@ -18,8 +18,9 @@ import time
 import numpy as np
 import shapely
 from scipy import ndimage
+from shapely.ops import unary_union
 
-from .board import EPS, MARGIN, shape_of
+from .board import EPS, MARGIN, poly_of, shape_of
 from .core import Grid, Path, thin_of
 
 
@@ -38,6 +39,9 @@ def shrink(mask, r):
     m = np.pad(mask, 1)                   # outside the array counts as outside
     return (ndimage.distance_transform_edt(m) > r)[1:-1, 1:-1]
 
+
+THERMAL_AREA, THERMAL_RATIO = 4.0, 4.0     # --via-pad-gap: what a thermal pad is (thermal_pads)
+SMALL_SIDE = 1.5                           # --via-pad-gap: a small two-pad part (between_pads), mm
 
 STEPS = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]
 
@@ -74,6 +78,40 @@ def point_to_step(x, y, x0, y0, x1, y1):
     dx, dy = x1 - x0, y1 - y0
     t = np.clip(((x - x0) * dx + (y - y0) * dy) / np.maximum(dx * dx + dy * dy, 1e-12), 0, 1)
     return np.hypot(x - (x0 + t * dx), y - (y0 + t * dy))
+
+
+def thermal_pads(pads, shapes):
+    """The indexes of the pads that want vias on them: the SMD copper of one pad number (all its pieces) has at least
+    THERMAL_AREA mm2 and THERMAL_RATIO times the median of its footprint's other numbers, on a footprint with three or
+    more numbers (the exposed pad of a chip, the tab of a regulator)."""
+    area = {}
+    for p, g in zip(pads, shapes):
+        fp = area.setdefault(p["ref"], {})
+        fp[p["num"]] = fp.get(p["num"], 0.0) + (0.0 if "drill_r" in p else g.area)
+    want = set()
+    for ref, fp in area.items():
+        if len(fp) < 3:
+            continue
+        for num, a in fp.items():
+            others = sorted(v for k, v in fp.items() if k != num and v > 0)
+            if a >= THERMAL_AREA and others and a >= THERMAL_RATIO * others[len(others) // 2]:
+                want.add((ref, num))
+    return {i for i, p in enumerate(pads) if (p["ref"], p["num"]) in want}
+
+
+def through_hole(p):
+    """A dumped pad with a hole (an unplated one with a ring of copper included)."""
+    return "drill_r" in p or p.get("pad_type") == "NPTH, mechanical"
+
+
+def between_pads(pads, shapes):
+    """The area between the two pads of each small two-pad part (two SMD pads, shorter side of each under SMALL_SIDE
+    mm): the convex hull of the two."""
+    per = {}
+    for p, g in zip(pads, shapes):
+        per.setdefault(p["ref"], []).append((p, g))
+    return [unary_union([g for _, g in two]).convex_hull for two in per.values()
+            if len(two) == 2 and all(not through_hole(p) and short_side(g) < SMALL_SIDE for p, g in two)]
 
 
 def short_side(g):
@@ -223,6 +261,8 @@ class Router:
         self.via_pads = self.exposed_pads()
         self.pad_via_kept, self.pad_via_blocked = {}, {}
         self.keep_vias_out_of_small_pads()
+        self.gap_kept, self.gap_thermal = [], []
+        self.keep_vias_off_pads()
         # where a narrowed track lies inside its own copper
         self.own2 = {}
         for n in self.nets:
@@ -499,6 +539,78 @@ class Router:
                                 self.pad_via_blocked.setdefault(n, []).append(it["name"])
             if cells:
                 self.novia[n] = np.unique(np.concatenate([self.novia[n]] + cells)).astype(self.novia[n].dtype)
+
+    def keep_vias_off_pads(self):
+        """With --via-pad-gap OWN,SMD,PTH (rules["via_pad_gap"], mm from the via's copper to the pad's copper): OWN to a
+        pad of the via's own net, SMD to another net's surface-mount pad, PTH to another net's through-hole pad, and no
+        via copper between the two pads of a small two-pad part. A via goes through every layer, so the pads of every
+        layer count. Two kinds of pads are exempt from OWN (never from the other distances): thermal pads
+        (thermal_pads(), and those exposed_pads() lets keep a via), in self.gap_thermal, and pads that no track can
+        leave, whose net's vias keep to them as without the option, in self.gap_kept. Both go into the result."""
+        b = self.b
+        gaps = b.d["rules"].get("via_pad_gap")
+        if not gaps:
+            return
+        own, smd, pth = gaps
+        pads, shapes = [], []
+        for p in b.d["pads"]:
+            gs = [poly_of(r) for ln, r in p["shapes"].items() if ln in b.li]
+            g = unary_union(gs) if gs else None
+            if g is not None and not g.is_empty:
+                pads.append(p)
+                shapes.append(g)
+        names = ["%s.%s" % (p["ref"], p["num"]) for p in pads]
+        net = [b.ni.get(p["net"]) if p["net"] else None for p in pads]
+        key = lambda n, name, at: (n, name, round(at[0], 4), round(at[1], 4))
+        walled = set()
+        for n in self.nets:
+            w = self.neck_w[n] or b.net_rule[n]["width"]
+            safe = self.tight[n][0][-1] if n in self.tight else None
+            for t in b.terminals[n]:
+                for it in t["items"]:
+                    if it["kind"] == "pad" and not self.pad_escapes(n, it, w, safe):
+                        walled.add(key(n, it["name"], it["at"]))
+        thermal = thermal_pads(pads, shapes)
+        exposed = {(n, name) for n, ns in self.via_pads.items() for name in ns}
+        free = set()                     # pads that OWN doesn't apply to
+        for i, p in enumerate(pads):
+            n = net[i]
+            if n is None or n not in self.novia:
+                continue
+            tag = "%s:%s" % (p["net"], names[i])
+            if i in thermal or (n, names[i]) in exposed:
+                free.add(i)
+                self.gap_thermal.append(tag)
+            elif key(n, names[i], p["at"]) in walled:
+                free.add(i)
+                self.gap_kept.append(tag)
+        other = [pth if through_hole(p) else smd for p in pads]
+        hulls = between_pads(pads, shapes)
+        of_net = {}
+        for i, n in enumerate(net):
+            of_net.setdefault(n, []).append(i)
+        per_via = {}                     # via radius: (each pad's cells at the other-net distance, pads per cell, between)
+        for n in self.nets:
+            r = b.net_rule[n]["via_d"] / 2 + MARGIN
+            if r not in per_via:
+                cells = [b.cells_in(g.buffer(r + c), 0) for g, c in zip(shapes, other)]
+                count = np.zeros(b.WH, np.int32)
+                for c in cells:
+                    count[c] += 1
+                between = np.zeros(b.WH, bool)
+                for h in hulls:
+                    between[b.cells_in(h.buffer(r), 0)] = True
+                per_via[r] = cells, count, between
+            cells, count, between = per_via[r]
+            c = count.copy()
+            for i in of_net.get(n, []):
+                c[cells[i]] -= 1
+            bad = between | (c > 0)
+            for i in of_net.get(n, []):
+                if i not in free:
+                    bad[b.cells_in(shapes[i].buffer(r + own), 0)] = True
+            # (layer 0 is enough: a via is refused if any layer of its place is marked)
+            self.novia[n] = np.union1d(self.novia[n], np.nonzero(bad)[0]).astype(self.novia[n].dtype)
 
     def reserve_spokes(self):
         """Per thermal pad, the spokes that can land (the pour is there to land on)
@@ -1709,4 +1821,6 @@ class Router:
         if self.pad_via_kept or self.pad_via_blocked:
             names = lambda d: sorted(f"{self.b.net_names[n]}:{p}" for n, ps in d.items() for p in ps)
             out["small_pad_via"] = {"kept": names(self.pad_via_kept), "no_exit": names(self.pad_via_blocked)}
+        if self.gap_kept or self.gap_thermal:
+            out["via_pad_gap"] = {"kept": sorted(set(self.gap_kept)), "thermal": sorted(set(self.gap_thermal))}
         return out

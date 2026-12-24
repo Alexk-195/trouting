@@ -134,6 +134,7 @@ Then:
 ./trouting.py board.kicad_pcb --plane-cost 1000    # keep signal tracks off the plane layers where it can
 ./trouting.py board.kicad_pcb --plane-cost 1000 --plane-layers In1.Cu,In2.Cu   # ... naming the plane layers
 ./trouting.py board.kicad_pcb --no-small-pad-vias            # no via hole in SMD pads under 1.5 mm (--no-small-pad-vias 1.0: under 1 mm)
+./trouting.py board.kicad_pcb --via-pad-gap 0.1,0.4,1.0    # vias off the pads (mm: own net, other SMD pad, other through-hole pad)
 ```
 
 On Windows, run it as `python trouting.py …`. On macOS, `python3 trouting.py …`
